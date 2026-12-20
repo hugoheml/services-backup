@@ -1,8 +1,9 @@
+import { streaming } from "../stream";
 import "dotenv/config";
 import { BackupService } from "../BackupService";
 import { BackupFileMetadata } from "../types/BackupFileMetadata";
 import { ServerWithBackup } from "./types/ServerWithBackup";
-import { DownloadServerBackup, FetchAllServersBackups, GetBackupFileName } from "./utils";
+import { streamServerBackup, DownloadServerBackup, FetchAllServersBackups, GetBackupFileName } from "./utils";
 
 const { PTERODACTYL_FOLDER_PATH } = process.env;
 
@@ -29,6 +30,7 @@ export class PterodactylBackupService extends BackupService {
 					fileName: GetBackupFileName(serverBackup.server, backup),
 					uuid: backup.attributes.uuid,
 					size: backup.attributes.bytes,
+					openStream: streaming ? () => streamServerBackup(serverBackup.server, backup) : undefined,
 					date: new Date(backup.attributes.created_at)
 				});
 			}

@@ -1,3 +1,4 @@
+import { Readable } from "node:stream";
 import { Client } from "basic-ftp";
 import { StorageClass } from "../StorageClass";
 import { logger } from "../../log";
@@ -28,6 +29,7 @@ export class FTPStorage extends StorageClass {
 	}
 
 	async deleteFile(filePath: string) {
+		if (this.client.closed) await this.connect();
 		await this.client.cd('/');
 
 		try {
@@ -37,6 +39,16 @@ export class FTPStorage extends StorageClass {
 			logger.error(`Failed to delete file ${filePath}: ${error}`);
 			throw error;
 		}
+	}
+
+	protected async writeStream(source: Readable, path: string): Promise<void> {
+		await this.client.cd("/");
+		if (source.destroyed) throw new Error("Backup source unavailable");
+		await this.client.uploadFrom(source, path);
+	}
+
+	protected async renameFile(path: string, destination: string): Promise<void> {
+		await this.client.rename(path, destination);
 	}
 
 	async uploadFile(filePath: string, destination: string) {
@@ -79,8 +91,8 @@ export class FTPStorage extends StorageClass {
 		await this.client.cd('/');
 
 		try {
-			const list = await this.client.list(folderPath);
-			return list.some(file => file.name === folderPath && file.isDirectory);
+			await this.client.cd(folderPath);
+			return true;
 		} catch (error) {
 			if (error.code === 550) { // 550 means "not found"
 				return false;

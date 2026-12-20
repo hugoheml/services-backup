@@ -1,3 +1,4 @@
+import { ReadableStream } from "node:stream/web";
 import "dotenv/config";
 import { HTTPMethod } from "http-method-enum";
 import { createWriteStream, mkdirSync } from "node:fs";
@@ -16,8 +17,6 @@ const PTERODACTYL_FETCH_AS_ADMIN_BOOL = PTERODACTYL_FETCH_AS_ADMIN === "true";
 
 const PER_PAGE = 100;
 const DOWNLOAD_DIRECTORY = `${TMP_DIR}/pterodactyl-backups`;
-
-mkdirSync(DOWNLOAD_DIRECTORY, { recursive: true });
 
 type PterodactylResponse<T> = {
 	statusCode: number;
@@ -141,7 +140,7 @@ export function GetBackupFileName(server: ServerResult, backup: BackupResult): s
 	return `${server.attributes.identifier}-${sanitizedBackupName}-${backup.attributes.uuid}.tar.gz`;
 }
 
-export async function DownloadServerBackup(server: ServerResult, backup: BackupResult) {
+export async function streamServerBackup(server: ServerResult, backup: BackupResult): Promise<Readable> {
 	const path = `/api/client/servers/${server.attributes.identifier}/backups/${backup.attributes.uuid}/download`;
 	const response = await SendRequest<BackupDownloadResult>(path, HTTPMethod.GET);
 	if (response.statusCode !== 200) {
@@ -154,16 +153,16 @@ export async function DownloadServerBackup(server: ServerResult, backup: BackupR
 		throw new Error(`Failed to download backup ${backup.attributes.name} of server ${server.attributes.name}: ${downloadResponse.status}`);
 	}
 
-	const filePath = `${DOWNLOAD_DIRECTORY}/${GetBackupFileName(server, backup)}`;
-	const fileStream = createWriteStream(filePath);
-	const readableStream = downloadResponse.body;
-	if (!readableStream) {
-		throw new Error(`Failed to get readable stream for backup ${backup.attributes.name} of server ${server.attributes.name}`);
+	if (!(downloadResponse.body instanceof ReadableStream)) {
+		throw new Error("Backup download returned no body");
 	}
+	return Readable.fromWeb(downloadResponse.body);
+}
 
-	const nodeReadable = Readable.fromWeb(readableStream as any);
-
-	await pipeline(nodeReadable, fileStream);
+export async function DownloadServerBackup(server: ServerResult, backup: BackupResult): Promise<string> {
+	mkdirSync(DOWNLOAD_DIRECTORY, { recursive: true });
+	const filePath = `${DOWNLOAD_DIRECTORY}/${GetBackupFileName(server, backup)}`;
+	await pipeline(await streamServerBackup(server, backup), createWriteStream(filePath));
 	logger.info(`Backup ${backup.attributes.name} of server ${server.attributes.name} downloaded to ${filePath}`);
 	return filePath;
 }

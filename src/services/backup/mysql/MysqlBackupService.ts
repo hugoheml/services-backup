@@ -1,7 +1,8 @@
+import { streaming } from "../stream";
 import "dotenv/config";
 import { BackupService } from "../../backup/BackupService";
 import { BackupFileMetadata } from "../../backup/types/BackupFileMetadata";
-import { DumpDatabase, MysqlConnection } from "./utils";
+import { streamDatabase, DumpDatabase, MysqlConnection } from "./utils";
 import { statSync } from "node:fs";
 
 const { MYSQL_FOLDER_PATH, MYSQL_IGNORE_DATABASES } = process.env;
@@ -29,14 +30,15 @@ export class MysqlBackupService extends BackupService {
 			const currentDate = new Date();
 			const currentDateString = currentDate.toISOString().replace(/:/g, '-').split('.')[0].replace('T', '-');
 
-			const dumpPath = await DumpDatabase(db);
+			const dumpPath = streaming ? undefined : await DumpDatabase(db);
 
 			result.push({
 				parentElement: db,
 				destinationFolder: `${this.FOLDER_PATH}/${db}`,
 				fileName: `${db}-${currentDateString}.gz`,
 				uuid: `db-${db}-${currentDateString}`,
-				size: statSync(dumpPath).size,
+				size: dumpPath ? statSync(dumpPath).size : 0,
+				openStream: streaming ? () => streamDatabase(db) : undefined,
 				date: currentDate,
 				localPath: dumpPath
 			});

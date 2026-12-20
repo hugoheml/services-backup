@@ -1,5 +1,8 @@
 import { logger } from "../../log";
-import { execSync } from "child_process";
+import { commandStream, streaming } from "../stream";
+import { pipeline } from "node:stream/promises";
+import { createWriteStream } from "node:fs";
+import { Readable } from "node:stream";
 import { statSync, existsSync, mkdirSync } from "fs";
 import path from "path";
 
@@ -12,7 +15,8 @@ export type LocalFilesTarget = {
 export type LocalFilesArchive = {
 	sanitizedName: string;
 	archiveName: string;
-	archivePath: string;
+	archivePath?: string;
+	openStream?: () => Readable;
 	timestamp: string;
 	size: number;
 	date: Date;
@@ -69,47 +73,17 @@ export async function createArchiveForTarget(target: LocalFilesTarget): Promise<
 	const sanitizedName = sanitizeName(target.name);
 	const archiveName = `${sanitizedName}-${timestamp}.tar.gz`;
 
-	if (!existsSync(TMP_DIR)) {
-		mkdirSync(TMP_DIR, { recursive: true });
-	}
+	const args = [
+		"-czf", "-",
+		...(target.excludePatterns ?? []).map(pattern => `--exclude=${pattern}`),
+		"-C", path.dirname(target.path), "--", path.basename(target.path)
+	];
+	const openStream = () => commandStream("tar", args);
+	const metadata = { sanitizedName, archiveName, timestamp, date: new Date() };
+	if (streaming) return { ...metadata, openStream, size: 0 };
 
+	mkdirSync(TMP_DIR, { recursive: true });
 	const archivePath = path.join(TMP_DIR, archiveName);
-
-	logger.info(`[local-files] Creating archive for target: ${target.name} (${target.path})`);
-
-	try {
-		let tarCommand = `tar -czf "${archivePath}"`;
-
-		// Add exclude patterns if provided
-		if (target.excludePatterns && target.excludePatterns.length > 0) {
-			for (const pattern of target.excludePatterns) {
-				tarCommand += ` --exclude="${pattern}"`;
-			}
-		}
-
-		const parentDir = path.dirname(target.path);
-		const basename = path.basename(target.path);
-
-		tarCommand += ` -C "${parentDir}" "${basename}"`;
-
-		logger.debug(`[local-files] Executing: ${tarCommand}`);
-
-		execSync(tarCommand, { stdio: 'pipe' });
-
-		const stats = statSync(archivePath);
-
-		logger.info(`[local-files] Archive created successfully: ${archivePath} (${(stats.size / 1024 / 1024).toFixed(2)} MB)`);
-
-		return {
-			sanitizedName,
-			archiveName,
-			archivePath,
-			timestamp,
-			size: stats.size,
-			date: new Date()
-		};
-	} catch (error) {
-		logger.error(`[local-files] Failed to create archive for ${target.name}: ${error}`);
-		throw error;
-	}
+	await pipeline(openStream(), createWriteStream(archivePath));
+	return { ...metadata, archivePath, size: statSync(archivePath).size };
 }

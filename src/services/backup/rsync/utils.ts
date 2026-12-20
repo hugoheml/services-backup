@@ -1,13 +1,14 @@
 import "dotenv/config";
 import { mkdirSync, rmSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { commandStream } from "../stream";
+import { Readable } from "node:stream";
+import { join, posix } from "node:path";
 import { spawn, SpawnOptionsWithoutStdio } from "node:child_process";
 import { logger } from "../../log";
 
 const TMP_DIR = process.env.TMP_DIR || "/tmp";
 
 export const RSYNC_TMP_ROOT = join(TMP_DIR, "rsync");
-mkdirSync(RSYNC_TMP_ROOT, { recursive: true });
 
 const {
 	RSYNC_TARGET_NAME,
@@ -194,19 +195,38 @@ function buildRsyncArgs(target: RsyncTarget, destination: string, specificPath?:
 	return args;
 }
 
+function quoteRemote(value: string): string {
+	return "'" + value.replace(/'/g, "'\\''") + "'";
+}
+
+export function streamRemoteArchive(target: RsyncTarget, path: string): Readable {
+	const [command, ...args] = buildSshCommand(target);
+	const host = target.user ? `${target.user}@${target.host}` : target.host;
+	const contentsOnly = path.endsWith("/");
+	const directory = contentsOnly ? path : posix.dirname(path);
+	const item = contentsOnly ? "." : posix.basename(path);
+	const tar = [
+		"tar", "-czf", "-",
+		...target.excludes.map(pattern => `--exclude=${pattern}`),
+		"-C", directory, "--", item
+	];
+	return commandStream(command, [...args, "--", host, tar.map(quoteRemote).join(" ")]);
+}
+
 export async function listRemoteFiles(target: RsyncTarget, remotePath: string): Promise<string[]> {
 	const sshCommand = buildSshCommand(target);
-	const host = formatHost(target.host);
+	const host = target.host;
 	const remoteHost = target.user ? `${target.user}@${host}` : host;
 
-	const findCommand = `find "${remotePath}" -mindepth 1 -maxdepth 1 -printf '%f\\n'`;
+	const findCommand = `find ${quoteRemote(remotePath)} -mindepth 1 -maxdepth 1 -printf '%f\\0'`;
 
 	const [bin, ...sshArgs] = sshCommand;
-	const args = [...sshArgs, remoteHost, findCommand];
+	const args = [...sshArgs, "--", remoteHost, findCommand];
 
 	return new Promise<string[]>((resolve, reject) => {
 		const child = spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"] });
 
+		child.once("error", reject);
 		let stdout = "";
 		let stderr = "";
 
@@ -215,7 +235,7 @@ export async function listRemoteFiles(target: RsyncTarget, remotePath: string): 
 
 		child.on("close", (code) => {
 			if (code === 0) {
-				const files = stdout.trim().split("\n").filter(l => l.length > 0);
+				const files = stdout.split("\0").filter(l => l.length > 0);
 				resolve(files);
 			} else {
 				reject(new Error(`SSH Exit ${code}: ${stdout} - ${stderr.trim()}`));

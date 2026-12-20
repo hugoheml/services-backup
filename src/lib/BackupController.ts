@@ -9,7 +9,7 @@ import { AlertLevel } from "../services/alerts/types/AlertLevel";
 import { GetBackupsPerDestinationFolder } from "../services/backup/utils";
 import { FileFilesToFileFilesWithRetention } from "../services/storage/utils";
 import { FileResultWithRetention } from "../services/storage/types/FileResultWithRetention";
-import { IsEncryptionEnabled, EncryptFile } from "../services/files/encryption";
+import { IsEncryptionEnabled, EncryptFile, encryptStream } from "../services/files/encryption";
 
 const MAX_BACKUP_PER_ELEMENT = ConvertToNumber(process.env.MAX_BACKUP_PER_ELEMENT, 3); 
 // const MAX_BACKUP_SIZE_PER_SERVER = 
@@ -187,6 +187,7 @@ export class BackupController {
 
 			const backupsToProcess = await this.getTrimmedBackups(backups);
 
+			let completed = 0;
 			for await (const backupMetadata of backupsToProcess) {
 				try {
 					const targetFolderExists = await this.storageClass.folderExists(backupMetadata.destinationFolder);
@@ -202,38 +203,30 @@ export class BackupController {
 						continue;
 					}
 
-					const filesThatCanBeDeleted = targetFolderFiles.filter(f => f.canBeDeleted); 
-					
-					if (filesThatCanBeDeleted.length >= MAX_BACKUP_PER_ELEMENT) {
-						logger.warn(`Maximum backup limit reached for ${backupMetadata.parentElement}, needing to delete the oldest backup.`);
-
-						const sortedTargetFiles = filesThatCanBeDeleted.sort((a, b) => a.lastModified.getTime() - b.lastModified.getTime());
-						for (let i = 0; i < sortedTargetFiles.length - MAX_BACKUP_PER_ELEMENT + 1; i++) {
-							const fileToDelete = sortedTargetFiles[i];
-							await this.storageClass.deleteFile(fileToDelete.filePath);
-							logger.info(`Deleted old backup file: ${fileToDelete.filePath}`);
-						}
-					}
-
 					const destinationPath = `${backupMetadata.destinationFolder}/${backupMetadata.fileName}`;
 
-					logger.info(`Downloading backup ${backupMetadata.uuid} for ${backupMetadata.parentElement}...`);
-					const backupFilePath = await this.backupService.downloadBackup(backupMetadata);
-					logger.info(`Downloaded backup file ${backupFilePath} (${backupMetadata.uuid}) to ${backupFilePath}`);
-					if (!backupFilePath) {
-						logger.error(`Failed to download backup ${backupMetadata.uuid} for ${backupMetadata.parentElement}`);
-						continue;
+					if (backupMetadata.openStream) {
+						const source = await backupMetadata.openStream();
+						try {
+							const content = IsEncryptionEnabled() ? await encryptStream(source) : source;
+							await this.storageClass.uploadStream(content, destinationPath);
+						} finally {
+							source.destroy();
+						}
+					} else {
+						const path = await this.backupService.downloadBackup(backupMetadata);
+						if (!path) throw new Error("Backup file unavailable");
+						try {
+							if (IsEncryptionEnabled()) await EncryptFile(path);
+							await this.storageClass.uploadFile(path, destinationPath);
+						} finally {
+							unlinkSync(path);
+						}
 					}
-
-					if (IsEncryptionEnabled()) {
-						await EncryptFile(backupFilePath);
-					}
-
-					logger.info(`Uploading backup ${backupMetadata.uuid} for ${backupMetadata.parentElement}...`);
-					await this.storageClass.uploadFile(backupFilePath, destinationPath);
-					logger.info(`Uploaded backup file ${backupFilePath} (${backupMetadata.uuid}) to ${destinationPath}`);
-
-					unlinkSync(backupFilePath);
+					completed++;
+					logger.info(`Uploaded backup to ${destinationPath}`);
+					const files = await this.storageClass.listFiles(backupMetadata.destinationFolder);
+					await this.removeBackupsIfExceedsLimit(FileFilesToFileFilesWithRetention(files));
 
 				} catch (error) {
 					logger.error(`Error processing backup ${backupMetadata.uuid} for ${backupMetadata.parentElement}: ${error}`);
@@ -251,8 +244,8 @@ export class BackupController {
 				}
 			}
 
-			logger.info(`Backup for service ${this.backupService.SERVICE_NAME} completed successfully.`);
-			logger.info(`Total backups processed: ${backupsToProcess.length}`);
+			logger.info(`Backup for service ${this.backupService.SERVICE_NAME} finished.`);
+			logger.info(`Total backups uploaded: ${completed}`);
 		} catch (error) {
 			logger.error(`Error during backup process for service ${this.backupService.SERVICE_NAME}: ${error}`);
 		}

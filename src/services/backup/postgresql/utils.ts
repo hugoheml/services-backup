@@ -1,7 +1,9 @@
 import "dotenv/config";
 import { Client } from "pg";
 import { createWriteStream, mkdirSync } from "node:fs";
-import { spawn } from "node:child_process";
+import { pipeline } from "node:stream/promises";
+import { Readable } from "node:stream";
+import { commandStream } from "../stream";
 import { logger } from "../../log";
 
 const {
@@ -22,12 +24,8 @@ const POSTGRES_DEFAULT_DATABASE = POSTGRES_DB || process.env.POSTGRES_DATABASE |
 
 const TMP_DIRECTORY = TMP_DIR || "/tmp";
 const DUMP_DIRECTORY = `${TMP_DIRECTORY}/postgresql`;
-mkdirSync(DUMP_DIRECTORY, { recursive: true });
 
-export async function DumpDatabase(databaseName: string): Promise<string> {
-	const dumpFilePath = `${DUMP_DIRECTORY}/${databaseName}.gz`;
-	logger.info(`Dumping PostgreSQL database ${databaseName} to ${dumpFilePath}`);
-
+export function streamDatabase(databaseName: string): Readable {
 	const args = ["-h", POSTGRES_HOST || "localhost", "-p", `${POSTGRES_PORT_NUMBER}`, "-d", databaseName, "--no-owner", "--no-privileges", "--format=plain", "--no-password"];
 
 	if (POSTGRES_USER) {
@@ -44,71 +42,13 @@ export async function DumpDatabase(databaseName: string): Promise<string> {
 		delete dumpEnv.PGSSLMODE;
 	}
 
-	const dumpProcess = spawn("pg_dump", args, { env: dumpEnv, stdio: ["ignore", "pipe", "pipe"] });
-	const gzipProcess = spawn("gzip", [], { stdio: ["pipe", "pipe", "pipe"] });
+	return commandStream("pg_dump", args, dumpEnv, true);
+}
 
-	dumpProcess.stdout.pipe(gzipProcess.stdin);
-
-	const writeStream = createWriteStream(dumpFilePath);
-	gzipProcess.stdout.pipe(writeStream);
-
-	await new Promise<void>((resolve, reject) => {
-		let dumpStderr = "";
-		let gzipStderr = "";
-		let resolved = false;
-
-		const fail = (error: Error) => {
-			if (resolved) return;
-			resolved = true;
-			reject(error);
-		};
-
-		dumpProcess.stderr.on("data", (data: Buffer) => {
-			dumpStderr += data.toString();
-		});
-
-		gzipProcess.stderr.on("data", (data: Buffer) => {
-			gzipStderr += data.toString();
-		});
-
-		dumpProcess.on("error", (error: any) => {
-			logger.error(`Error dumping PostgreSQL database ${databaseName}: ${error.message}`);
-			fail(new Error(`Failed to dump PostgreSQL database ${databaseName}. Stderr: ${dumpStderr}`));
-		});
-
-		gzipProcess.on("error", (error: any) => {
-			logger.error(`Error compressing dump for PostgreSQL database ${databaseName}: ${error.message}`);
-			fail(new Error(`Failed to compress dump for PostgreSQL database ${databaseName}. Stderr: ${gzipStderr}`));
-		});
-
-		writeStream.on("error", (error: any) => {
-			logger.error(`Error writing dump file for PostgreSQL database ${databaseName}: ${error.message}`);
-			fail(new Error(`Failed to write dump file for PostgreSQL database ${databaseName}.`));
-		});
-
-		writeStream.on("finish", () => {
-			if (resolved) return;
-			resolved = true;
-			resolve();
-		});
-
-		dumpProcess.on("close", (code: number) => {
-			if (code !== 0) {
-				logger.error(`pg_dump process exited with code ${code}`);
-				fail(new Error(`pg_dump failed with exit code ${code}. Stderr: ${dumpStderr}`));
-			}
-		});
-
-		gzipProcess.on("close", (code: number) => {
-			if (code !== 0) {
-				logger.error(`gzip process exited with code ${code}`);
-				fail(new Error(`gzip failed with exit code ${code}. Stderr: ${gzipStderr}`));
-			}
-		});
-	});
-
-	logger.info(`PostgreSQL database ${databaseName} dumped to ${dumpFilePath}`);
-
+export async function DumpDatabase(databaseName: string): Promise<string> {
+	mkdirSync(DUMP_DIRECTORY, { recursive: true });
+	const dumpFilePath = `${DUMP_DIRECTORY}/${databaseName}.gz`;
+	await pipeline(streamDatabase(databaseName), createWriteStream(dumpFilePath));
 	return dumpFilePath;
 }
 
