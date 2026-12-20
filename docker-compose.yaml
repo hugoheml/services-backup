@@ -39,6 +39,7 @@ services:
       - MAX_BACKUP_RETENTION_DAYS=<MAX_BACKUP_RETENTION_DAYS>
 
       - LOG_LEVEL=info
+      - BACKUP_STREAMING=${BACKUP_STREAMING:-false}
       - TMP_DIR=/tmp
 
       - ALERT_SERVICE_ENABLED=false

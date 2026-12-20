@@ -1,3 +1,6 @@
+import { pipeline } from "node:stream/promises";
+import { createWriteStream } from "node:fs";
+import { Readable } from "node:stream";
 import { StorageClass } from "../StorageClass";
 import { logger } from "../../log";
 import { promises as fs } from "fs";
@@ -27,6 +30,14 @@ export class LocalStorage extends StorageClass {
 			logger.error(`Failed to delete file ${fullPath}: ${error}`);
 			throw error;
 		}
+	}
+
+	protected async writeStream(source: Readable, path: string): Promise<void> {
+		await pipeline(source, createWriteStream(join(this.basePath, path), { flags: "wx" }));
+	}
+
+	protected async renameFile(path: string, destination: string): Promise<void> {
+		await fs.rename(join(this.basePath, path), join(this.basePath, destination));
 	}
 
 	async uploadFile(filePath: string, destination: string) {

@@ -36,10 +36,11 @@ export class LocalFilesBackupService extends BackupService {
 					uuid: `local-files-${archive.sanitizedName}-${archive.timestamp}`,
 					size: archive.size,
 					date: archive.date,
+					openStream: archive.openStream,
 					localPath: archive.archivePath
 				});
 
-				logger.info(`[local-files] Created backup archive for target: ${target.name}`);
+				logger.info(`[local-files] Prepared backup for target: ${target.name}`);
 			} catch (error) {
 				logger.error(`[local-files] Failed to create archive for target ${target.name}: ${error}`);
 			}

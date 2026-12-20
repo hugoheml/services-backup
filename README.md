@@ -86,11 +86,18 @@ Here is the list of environment variables you can configure:
 | Variable                            | Description                                                                                                             | Default   |
 | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | --------- |
 | `LOG_LEVEL`                         | Log level (error, warn, info, http, verbose, debug, silly).                                                             | `info`    |
+| `BACKUP_STREAMING`                  | Stream backups directly to storage without local staging (`true` or `false`).                                          | `false`   |
 | `TMP_DIR`                           | Temporary directory to store backups before uploading.                                                                  | `/tmp`    |
 | `MAX_BACKUP_PER_ELEMENT`            | Maximum number of backups to keep per item, excluding backups protected by periodic retention.                         | `3`       |
 | `MAX_BACKUP_RETENTION_DAYS`         | Maximum retention duration in days for backups.                                                                         | `30`      |
 | `PERIODIC_BACKUP_RETENTION_ENABLED` | Enable periodic backup retention to keep specific backups at defined intervals (`true` or `false`).                     | `false`   |
 | `PERIODIC_BACKUP_RETENTION`         | Comma-separated list of time intervals (in minutes) and amounts to keep. Format: `interval1:amount1,interval2:amount2`. | _(empty)_ |
+
+#### Streaming large backups
+
+Set `BACKUP_STREAMING=true` and recreate the backup container to send each backup directly to its destination without staging it on local disk. Compression and encryption run as data flows when enabled. The default (`false`) uses temporary files.
+
+The destination needs space for the new backup alongside existing copies and must allow renaming and deleting files. A unique `.part` file becomes the final backup only after the stream succeeds. Interrupted transfers can leave partial files after a crash or network outage. Retention ignores them. Remove abandoned partial files when no transfer is running. Keep local storage outside the source directory.
 
 #### Periodic Backup Retention Examples
 
@@ -192,6 +199,8 @@ With `PERIODIC_BACKUP_RETENTION_ENABLED=true`, each rule starts with the newest 
 | `RSYNC_EXCLUDES`     | Comma-separated list of patterns ignored during sync (e.g. `node_modules,tmp`).                                  | _(empty)_       |
 | `RSYNC_SSH_OPTIONS`  | Additional SSH options appended to the rsync SSH command. Useful for disabling host key checks during testing.   | _(empty)_       |
 | `RSYNC_EXTRA_ARGS`   | Additional rsync arguments (space separated, double quotes supported for paths or arguments that contain spaces) | _(empty)_       |
+
+With `BACKUP_STREAMING=true`, the service runs `tar -czf -` on the source host over SSH. Both single and wildcard modes require remote shell access and tar with gzip support. Exclusions use the remote tar implementation's pattern rules. Leave `RSYNC_EXTRA_ARGS` empty or disable streaming to use rsync itself.
 
 #### Rsync Backup Modes
 

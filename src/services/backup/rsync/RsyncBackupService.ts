@@ -1,6 +1,7 @@
+import { streaming } from "../stream";
 import { BackupService } from "../BackupService";
 import { BackupFileMetadata } from "../types/BackupFileMetadata";
-import { loadRsyncTarget, createArchiveForTarget, RsyncTarget, listRemoteFiles, sanitizeName, buildTimestamp } from "./utils";
+import { streamRemoteArchive, loadRsyncTarget, createArchiveForTarget, RsyncTarget, listRemoteFiles, sanitizeName, buildTimestamp } from "./utils";
 import { logger } from "../../log";
 
 const { RSYNC_FOLDER_PATH, BACKUP_RSYNC } = process.env;
@@ -21,6 +22,9 @@ export class RsyncBackupService extends BackupService {
 
 	async init() {
 		this.target = loadRsyncTarget();
+		if (streaming && this.target?.extraArgs.length) {
+			throw new Error("RSYNC_EXTRA_ARGS requires BACKUP_STREAMING=false");
+		}
 		if (BACKUP_RSYNC === "true" && !this.target) {
 			logger.warn(`[rsync] Target not configured. Set RSYNC_TARGET_HOST and RSYNC_TARGET_PATH to enable rsync backups.`);
 		}
@@ -49,7 +53,22 @@ export class RsyncBackupService extends BackupService {
 			return [];
 		}
 
-		const archive = await createArchiveForTarget(this.target);
+		const target = this.target;
+		if (streaming) {
+			const date = new Date();
+			const timestamp = buildTimestamp(date);
+			const name = sanitizeName(target.name);
+			return [{
+				parentElement: target.name,
+				destinationFolder: `${this.FOLDER_PATH}/${name}`,
+				fileName: `${name}-${timestamp}.tar.gz`,
+				uuid: `rsync-${name}-${timestamp}`,
+				size: 0,
+				date,
+				openStream: () => streamRemoteArchive(target, target.path)
+			}];
+		}
+		const archive = await createArchiveForTarget(target);
 
 		return [
 			{
@@ -92,14 +111,13 @@ export class RsyncBackupService extends BackupService {
 			// Use timestamp only in UUID for internal tracking, not in filename
 			const uuid = `rsync-${sanitizeName(this.target.name)}-${sanitizedItemName}-${timestamp}`;
 
-			// Store the pending backup info for later download
-			this.pendingBackups.set(uuid, {
-				target: this.target,
-				itemName,
-				specificPath
-			});
+			const target = this.target;
+			if (!streaming) {
+				this.pendingBackups.set(uuid, { target, itemName, specificPath });
+			}
 
 			result.push({
+				openStream: streaming ? () => streamRemoteArchive(target, specificPath) : undefined,
 				parentElement: `${this.target.name} - ${itemName}`,
 				destinationFolder: `${this.FOLDER_PATH}/${sanitizeName(this.target.name)}/${sanitizedItemName}`,
 				// No timestamp in filename: this allows BackupController to detect existing backups

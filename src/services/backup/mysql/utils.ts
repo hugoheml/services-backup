@@ -1,7 +1,9 @@
 import "dotenv/config";
 import mysql, { Connection, RowDataPacket } from "mysql2/promise";
 import { createWriteStream, mkdirSync } from "node:fs";
-import { spawn } from "node:child_process";
+import { pipeline } from "node:stream/promises";
+import { Readable } from "node:stream";
+import { commandStream } from "../stream";
 import { logger } from "../../log";
 
 const { MYSQL_HOST, MYSQL_USER, MYSQL_PASSWORD, MYSQL_PORT, MYSQL_POOL_SIZE, TMP_DIR, MYSQL_SSL_ENABLED } = process.env;
@@ -11,16 +13,11 @@ const MYSQL_POOL_SIZE_NUMBER = Number(MYSQL_POOL_SIZE);
 const MYSQL_SSL_ENABLED_BOOL = MYSQL_SSL_ENABLED === 'true';
 
 const DUMP_DIRECTORY = `${TMP_DIR}/mysql`;
-mkdirSync(DUMP_DIRECTORY, { recursive: true });
 
-export async function DumpDatabase(databaseName: string): Promise<string> {
-	const dumpFilePath = `${DUMP_DIRECTORY}/${databaseName}.gz`;
-	logger.info(`Dumping MySQL database ${databaseName} to ${dumpFilePath}`);
-
+export function streamDatabase(databaseName: string): Readable {
 	const args = [
 		`--host=${MYSQL_HOST}`,
 		`--user=${MYSQL_USER}`,
-		`--password=${MYSQL_PASSWORD}`,
 		`--port=${MYSQL_PORT_NUMBER}`,
 		'--databases',
 		databaseName,
@@ -31,62 +28,13 @@ export async function DumpDatabase(databaseName: string): Promise<string> {
 		args.push('--skip-ssl');
 	}
 
-	const dumpProcess = spawn('mysqldump', args);
-	const gzipProcess = spawn('gzip');
+	return commandStream("mysqldump", args, { ...process.env, MYSQL_PWD: MYSQL_PASSWORD }, true);
+}
 
-	dumpProcess.stdout.pipe(gzipProcess.stdin);
-
-	const writeStream = createWriteStream(dumpFilePath);
-	gzipProcess.stdout.pipe(writeStream);
-
-	await new Promise<void>((resolve, reject) => {
-		let dumpStderr = '';
-		let gzipStderr = '';
-
-		dumpProcess.stderr.on('data', (data: Buffer) => {
-			dumpStderr += data.toString();
-		});
-
-		gzipProcess.stderr.on('data', (data: Buffer) => {
-			gzipStderr += data.toString();
-		});
-
-		dumpProcess.on('error', (error: any) => {
-			logger.error(`Error dumping MySQL database ${databaseName}: ${error.message}`);
-			reject(new Error(`Failed to dump MySQL database ${databaseName}. Stderr: ${dumpStderr}`));
-		});
-
-		gzipProcess.on('error', (error: any) => {
-			logger.error(`Error compressing dump for MySQL database ${databaseName}: ${error.message}`);
-			reject(new Error(`Failed to compress dump for MySQL database ${databaseName}. Stderr: ${gzipStderr}`));
-		});
-
-		writeStream.on('error', (error: any) => {
-			logger.error(`Error writing dump file for MySQL database ${databaseName}: ${error.message}`);
-			reject(new Error(`Failed to write dump file for MySQL database ${databaseName}.`));
-		});
-
-		writeStream.on('finish', () => {
-			resolve();
-		});
-
-		dumpProcess.on('close', (code: number) => {
-			if (code !== 0) {
-				logger.error(`mysqldump process exited with code ${code}`);
-				reject(new Error(`mysqldump failed with exit code ${code}. Stderr: ${dumpStderr}`));
-			}
-		});
-
-		gzipProcess.on('close', (code: number) => {
-			if (code !== 0) {
-				logger.error(`gzip process exited with code ${code}`);
-				reject(new Error(`gzip failed with exit code ${code}. Stderr: ${gzipStderr}`));
-			}
-		});
-	});
-
-	logger.info(`MySQL database ${databaseName} dumped to ${dumpFilePath}`);
-
+export async function DumpDatabase(databaseName: string): Promise<string> {
+	mkdirSync(DUMP_DIRECTORY, { recursive: true });
+	const dumpFilePath = `${DUMP_DIRECTORY}/${databaseName}.gz`;
+	await pipeline(streamDatabase(databaseName), createWriteStream(dumpFilePath));
 	return dumpFilePath;
 }
 

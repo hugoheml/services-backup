@@ -1,8 +1,9 @@
+import { streaming } from "../stream";
 import "dotenv/config";
 import { statSync } from "node:fs";
 import { BackupService } from "../../backup/BackupService";
 import { BackupFileMetadata } from "../../backup/types/BackupFileMetadata";
-import { DumpDatabase, PostgresConnection } from "./utils";
+import { streamDatabase, DumpDatabase, PostgresConnection } from "./utils";
 
 const { POSTGRES_FOLDER_PATH, POSTGRES_IGNORE_DATABASES } = process.env;
 
@@ -35,14 +36,15 @@ export class PostgresqlBackupService extends BackupService {
 			const currentDate = new Date();
 			const currentDateString = currentDate.toISOString().replace(/:/g, "-").split(".")[0].replace("T", "-");
 
-			const dumpPath = await DumpDatabase(db);
+			const dumpPath = streaming ? undefined : await DumpDatabase(db);
 
 			result.push({
 				parentElement: db,
 				destinationFolder: `${this.FOLDER_PATH}/${db}`,
 				fileName: `${db}-${currentDateString}.gz`,
 				uuid: `db-${db}-${currentDateString}`,
-				size: statSync(dumpPath).size,
+				size: dumpPath ? statSync(dumpPath).size : 0,
+				openStream: streaming ? () => streamDatabase(db) : undefined,
 				date: currentDate,
 				localPath: dumpPath
 			});

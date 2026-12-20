@@ -1,3 +1,4 @@
+import { Readable } from "node:stream";
 import SftpClient from "ssh2-sftp-client";
 import { StorageClass } from "../StorageClass";
 import { logger } from "../../log";
@@ -74,6 +75,25 @@ export class SFTPStorage extends StorageClass {
 		} catch (error) {
 			logger.error(`Failed to delete file ${filePath}: ${error}`);
 			throw error;
+		} finally {
+			await this.disconnect();
+		}
+	}
+
+	protected async writeStream(source: Readable, path: string): Promise<void> {
+		await this.connect();
+		try {
+			if (source.destroyed) throw new Error("Backup source unavailable");
+			await this.client.put(source, path);
+		} finally {
+			await this.disconnect();
+		}
+	}
+
+	protected async renameFile(path: string, destination: string): Promise<void> {
+		await this.connect();
+		try {
+			await this.client.rename(path, destination);
 		} finally {
 			await this.disconnect();
 		}
