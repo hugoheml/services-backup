@@ -1,3 +1,4 @@
+import { streamingExclusions } from "./streamOptions";
 import { streaming } from "../stream";
 import { BackupService } from "../BackupService";
 import { BackupFileMetadata } from "../types/BackupFileMetadata";
@@ -22,8 +23,8 @@ export class RsyncBackupService extends BackupService {
 
 	async init() {
 		this.target = loadRsyncTarget();
-		if (streaming && this.target?.extraArgs.length) {
-			throw new Error("RSYNC_EXTRA_ARGS requires BACKUP_STREAMING=false");
+		if (streaming && this.target) {
+			this.target.excludes.push(...streamingExclusions(this.target.extraArgs));
 		}
 		if (BACKUP_RSYNC === "true" && !this.target) {
 			logger.warn(`[rsync] Target not configured. Set RSYNC_TARGET_HOST and RSYNC_TARGET_PATH to enable rsync backups.`);
