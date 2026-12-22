@@ -200,7 +200,9 @@ With `PERIODIC_BACKUP_RETENTION_ENABLED=true`, each rule starts with the newest 
 | `RSYNC_SSH_OPTIONS`  | Additional SSH options appended to the rsync SSH command. Useful for disabling host key checks during testing.   | _(empty)_       |
 | `RSYNC_EXTRA_ARGS`   | Additional rsync arguments (space separated, double quotes supported for paths or arguments that contain spaces) | _(empty)_       |
 
-With `BACKUP_STREAMING=true`, the service runs `tar -czf -` on the source host over SSH. Both single and wildcard modes require remote shell access and tar with gzip support. Exclusions use the remote tar implementation's pattern rules. Leave `RSYNC_EXTRA_ARGS` empty or disable streaming to use rsync itself.
+With `BACKUP_STREAMING=true`, the service runs `tar -czf -` on the source host over SSH. Both single and wildcard modes require remote shell access and tar with gzip support. Streaming combines `RSYNC_EXCLUDES` with repeated `--exclude PATTERN` or `--exclude=PATTERN` arguments from `RSYNC_EXTRA_ARGS`. The remote tar implementation interprets the patterns.
+
+Common transfer flags such as `-avzP`, `--progress`, `--partial`, `--stats` and `--delete` have no effect when creating a fresh archive. Unsupported options stop the backup before transfer so file selection rules are never silently dropped.
 
 #### Rsync Backup Modes
 
